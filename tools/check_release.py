@@ -22,8 +22,7 @@ def audit(stage):
     assert manifest.get('launch_policy')=='PBZMC_LAUNCH_OPT_IN_V1','missing per-launch opt-in policy'
     assert sha(package/'Start-PBZMC.ps1')==manifest['launch_script_sha256'],'damaged launch helper'
     assert b'PBZMC_LAUNCH_OPT_IN_V1' in (package/'payload/platform/steam/dwmapi.dll').read_bytes(),'always-on loader rejected'
-    if 'future_after_cl' in manifest:
-        assert sha(package/'Check-PBZHost.exe')==manifest['host_check_sha256'],'damaged host compatibility checker'
+    assert sha(package/'Check-PBZHost.exe')==manifest['host_check_sha256'],'damaged host compatibility checker'
     kind=manifest.get('package_kind')
     assert kind in (None, 'offline', 'offline-cache'), 'unknown package type'
     offline=kind in ('offline','offline-cache')
@@ -88,6 +87,8 @@ def installer_test(stage,shell='powershell.exe'):
     root=Path(tempfile.mkdtemp(prefix='pbzmc-installer-check-')).resolve()
     package=root/'PBZMC';package.mkdir()
     shutil.copy2(stage/'PBZMC/Manage-PBZMC.ps1',package/'Manage-PBZMC.ps1')
+    checker=package/'Check-PBZHost.exe'
+    shutil.copy2(stage/'PBZMC/Check-PBZHost.exe',checker)
     exe=root/'platform/steam/PBZ.exe';text(exe,'installer fixture, not executable')
     relative='platform/steam/ue4ss/Mods/PBZMCProbe/Scripts'
     critical=['platform/steam/dwmapi.dll','platform/steam/ue4ss/UE4SS.dll',
@@ -95,7 +96,8 @@ def installer_test(stage,shell='powershell.exe'):
     files=[]
     for name in critical:
         path=package/'payload'/name;text(path,'fixture:'+name);files.append(dict(path=name,sha256=sha(path)))
-    manifest=dict(schema=1,version='test.1',supported_exe_sha256=[sha(exe)],asset_recipe_sha256='fixture-recipe',files=files)
+    manifest=dict(schema=1,version='test.1',supported_exe_sha256=[sha(exe)],host_check_sha256=sha(checker),
+                  asset_recipe_sha256='fixture-recipe',files=files)
     write(package/'release.json',manifest)
     resources=package/'cache/runtime-assets';text(resources/'test.txt','synthetic runtime resource')
     write(resources/'ready.json',dict(schema=1,release='test.1',recipe='fixture-recipe',files=[dict(path='test.txt',sha256=sha(resources/'test.txt'))]))
@@ -176,8 +178,13 @@ def installer_test(stage,shell='powershell.exe'):
     proxy=root/'platform/steam/dwmapi.dll';text(proxy,'another loader')
     run('Uninstall',False);assert (root/critical[-1]).exists(),'partial uninstall on proxy conflict'
     shutil.copy2(package/'payload/platform/steam/dwmapi.dll',proxy)
-    text(exe,'unsupported update');run('Install',False)
+    text(exe,'unsupported update')
+    failure=run('Install',False)
+    assert 'PBZMC-HOST: CL-0' in failure.stdout and sha(exe) in failure.stdout,failure.stdout
     assert not proxy.exists() and proxy.with_name('dwmapi.dll.pbzmc-disabled').exists()
+    checker.rename(package/'checker.saved')
+    assert 'damaged compatibility checker' in run('Install',False).stdout
+    (package/'checker.saved').rename(checker)
     text(exe,'installer fixture, not executable');run('Install');run('Verify')
     # Upgrade preflight must reject path traversal before replacing anything.
     malicious={**manifest,'version':'test.3','files':[dict(path='../outside.txt',sha256='0'*64)]}

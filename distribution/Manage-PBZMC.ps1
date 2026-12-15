@@ -195,33 +195,29 @@ try {
         Write-Host 'Mod files removed. Native saves, mod data, resource cache and backups are retained.'
         exit 0
     }
-    $known=(Hash $exe) -in $manifest.supported_exe_sha256
-    $future=$false
-    $hostFailure='unsupported PBZ build or engine version'
-    if (-not $known -and $manifest.future_after_cl) {
-        $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-        $future=$info.ProductName -ceq 'Phantom Blade Zero' -and $info.CompanyName -ceq 'S-GAME' -and
-            $info.InternalName -ceq 'ProjectPBZ' -and $info.OriginalFilename -ieq 'PBZ.exe' -and
-            $info.FileMajorPart -eq 5 -and $info.FileMinorPart -eq 7 -and
-            $info.FileVersion -cmatch '^CL-([0-9]{1,9})_JKS-[0-9]+$' -and [int64]$Matches[1] -gt [int64]$manifest.future_after_cl
-        if ($future) {
-            $checker=Join-Path $PSScriptRoot 'Check-PBZHost.exe'
-            if (-not (Test-Path -LiteralPath $checker) -or (Hash $checker) -ne $manifest.host_check_sha256) {
-                $future=$false;$hostFailure='damaged compatibility checker. Extract the release again'
-            } else {
-                $diagnostic=(& $checker $exe | Out-String).Trim()
-                if ($LASTEXITCODE -ne 0) { $future=$false;$hostFailure=$diagnostic } else { Write-Host $diagnostic }
-            }
+    $exeHash=Hash $exe
+    $compatible=$exeHash -in $manifest.supported_exe_sha256
+    if (-not $compatible) {
+        # Use the same product, CL and code checks as the in-game bridge.
+        $checker=Join-Path $PSScriptRoot 'Check-PBZHost.exe'
+        $hostFailure='PBZMC-HOST: damaged compatibility checker. Extract the release again'
+        if ($manifest.host_check_sha256 -and (Test-Path -LiteralPath $checker -PathType Leaf) -and
+            (Hash $checker) -eq $manifest.host_check_sha256) {
+            $diagnostic=(& $checker $exe | Out-String).Trim()
+            $compatible=$LASTEXITCODE -eq 0
+            if ($compatible) { Write-Host $diagnostic }
+            elseif ($diagnostic) { $hostFailure=$diagnostic }
+            else { $hostFailure="PBZMC-HOST: checker exited with code $LASTEXITCODE" }
         }
     }
-    if (-not $known -and -not $future) {
+    if (-not $compatible) {
         # Only disable the proxy owned by this release, never another loader.
         $proxy=Resolve-Child $root 'platform/steam/dwmapi.dll'
         $expected=$manifest.files | Where-Object path -eq 'platform/steam/dwmapi.dll'
         if ((Test-Path -LiteralPath $receiptPath) -and (Test-Path -LiteralPath $proxy) -and (Hash $proxy) -eq $expected.sha256) {
             Move-Item -LiteralPath $proxy -Destination ($proxy+'.pbzmc-disabled') -Force
         }
-        throw "PBZMC-HOST: $hostFailure. Report the game version and executable SHA-256 $(Hash $exe) at https://github.com/fjdsjd/pbz-mc/issues."
+        throw "$hostFailure. Report PBZMC $($manifest.version) and executable SHA-256 $exeHash at https://github.com/fjdsjd/pbz-mc/issues."
     }
     $installed=$null
     if (Test-Path -LiteralPath $receiptPath) { $installed=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json }

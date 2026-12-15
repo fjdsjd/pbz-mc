@@ -59,6 +59,7 @@
 !/tools/check_packaged_inventory.py
 !/tools/check_hotbar_handoff.lua
 !/tools/check_launcher.py
+!/tools/check_host_builds.cpp
 !/tools/check_starter_loadout.py
 !/tools/check_campaign_save_limits.cpp
 !/tools/check_campaign_load.py
@@ -105,6 +106,7 @@
 !/docs/review/
 /docs/review/*
 !/docs/review/alpha.6.2.md
+!/docs/review/alpha.6.3.md
 !/docs/media/
 !/docs/media/**
 **/__pycache__/

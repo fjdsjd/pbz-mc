@@ -38,8 +38,7 @@
 #include "item_input_raw_hooks.hpp"
 #include "campaign_json.hpp"
 #include "save_json_text.hpp"
-#include "host_locator.hpp"
-#include "host_version.hpp"
+#include "host_build.hpp"
 #include "checkpoint_json.hpp"
 #include "hotbar_json.hpp"
 #include "../../third_party/minhook-1.3.4/include/MinHook.h"
@@ -1086,13 +1085,7 @@ int lua_read_pointer_state(const Lua& lua) {
     return 2;
 }
 
-struct HostBuild {
-    std::string_view sha256;
-    std::uint32_t steam_build, cl, take_damage, apply_health, modify_attribute, activate_state, retry_a, retry_b;
-};
-constexpr HostBuild host_builds[] = {
-#include "host_builds.inc"
-};
+using HostBuild = PBZMC::Host::Build;
 struct HostCheck {std::optional<HostBuild> layout;std::string message;};
 const HostCheck& host_check() {
     static const HostCheck found=[] {
@@ -1106,20 +1099,9 @@ const HostCheck& host_check() {
         const auto digest=sha256_text({reinterpret_cast<const char*>(data.data()),data.size()});
         const auto cl=PBZMC::HostVersion::changelist(path.data());
         identity="CL-"+std::to_string(cl)+" SHA-256 "+digest;
-        const HostBuild* known=nullptr;std::uint32_t latest{};
-        for (const auto& build:host_builds) {
-            latest=std::max(latest,build.cl);
-            if(build.sha256==digest) known=&build;
-        }
-        require(known || cl>latest,"unrecognized PBZ build or engine family");
-        const auto a=PBZMC::Locator::locate(data,GetModuleHandleW(nullptr),sha256_text);
-        if(known) {
-            const PBZMC::Locator::Addresses pinned{known->take_damage,known->apply_health,known->modify_attribute,
-                known->activate_state,known->retry_a,known->retry_b};
-            require(a==pinned,"native locations differ from verified build");
-        }
-        HostBuild layout{{},known?known->steam_build:0,cl,a[0],a[1],a[2],a[3],a[4],a[5]};
-        return HostCheck{layout,"PBZMC-HOST: "+identity+"; 6 native locations verified"+(known?" (tested build)":" (newer build, auto-detected)")};
+        const auto layout=PBZMC::Host::resolve(data,GetModuleHandleW(nullptr),sha256_text,digest,cl);
+        const auto build=layout.steam_build ? "Steam "+std::to_string(layout.steam_build) : "auto-detected";
+        return HostCheck{layout,"PBZMC-HOST: "+identity+"; 6 native locations verified ("+build+")"};
         } catch(const std::exception& e) {
             return HostCheck{std::nullopt,"PBZMC-HOST: "+identity+"; "+e.what()};
         }
@@ -1175,7 +1157,7 @@ public:
     ~JsonBridge() override { HealthGate::clear();BlockAudio::clear();ShieldGate::clear();PBZMC::ItemInput::Capture::instance().stop_noexcept(); pointer_capture.stop(); }
     JsonBridge() {
         ModName = L"PBZMCJsonBridge";
-        ModVersion = L"0.1.0-alpha.5";
+        ModVersion = L"0.1.0-alpha.6.3";
         ModDescription = L"Fixed JSON and create-only campaign identity bridge, preview and item input";
         ModAuthors = L"PBZMC";
         ModIntendedSDKVersion = L"3.0.1-1183-gcdbc0b66";

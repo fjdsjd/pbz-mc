@@ -52,11 +52,16 @@ def main():
     parser.add_argument('--bridge',type=Path,default=ROOT/'build/native-release/main.dll')
     parser.add_argument('--host-check',type=Path,default=ROOT/'build/native-release/Check-PBZHost.exe')
     parser.add_argument('--output',type=Path,required=True,help='New, empty output directory; never overwrites earlier releases')
-    parser.add_argument('--version',default='0.1.0-alpha.6.2')
+    parser.add_argument('--version',default='0.1.0-alpha.6.3')
     args=parser.parse_args()
     if not args.version or any(c not in '0123456789abcdefghijklmnopqrstuvwxyz.-' for c in args.version):raise ValueError('Invalid release version')
     if sha(args.loader/'ue4ss/UE4SS.dll')!=LOADER_HASH:raise ValueError('Wrong loader DLL')
     check_proxy(args.proxy)
+    builds=game_builds()
+    for binary in (args.bridge,args.host_check):
+        image=binary.read_bytes()
+        if not all(digest.encode('ascii') in image for digest in builds):
+            raise ValueError(f'{binary.name} lacks a registered PBZ build. Rebuild the native bridge and checker.')
     output=args.output.resolve()
     if output.exists() and any(output.iterdir()):raise ValueError('Choose a new output directory')
     stage=output/'stage';stage.mkdir(parents=True,exist_ok=True)
@@ -115,8 +120,7 @@ def main():
                  'nlohmann-json-3.11.3/LICENSE.MIT','wukong-steve/LICENSE','wukong-steve/NOTICE','dkjson/dkjson.lua'):
         copy(ROOT/'third_party'/name,stage/'third_party'/name)
     files=[dict(path=p.relative_to(payload).as_posix(),sha256=sha(p))for p in sorted(payload.rglob('*'))if p.is_file()]
-    builds=game_builds()
-    manifest=dict(schema=1,version=args.version,steam_app_id=4115450,supported_exe_sha256=list(builds),future_after_cl=max(builds.values()),
+    manifest=dict(schema=1,version=args.version,steam_app_id=4115450,supported_exe_sha256=list(builds),
                   launch_policy='PBZMC_LAUNCH_OPT_IN_V1',launch_script_sha256=sha(package/'Start-PBZMC.ps1'),
                   host_check_sha256=sha(args.host_check),asset_recipe_sha256=sha(ROOT/'distribution/asset-recipes/runtime-files.json'),files=files)
     (package/'release.json').write_text(json.dumps(manifest,indent=2)+'\n','utf-8')
